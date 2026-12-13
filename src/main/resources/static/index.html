@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PurchaseTracking — Access & Workflow Console</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+        .card { border: 1px solid #d1d5db; border-radius: 8px; padding: 1.25rem; margin-bottom: 1.25rem; background: #fff; }
+        h1 { margin-top: 0; font-size: 1.5rem; }
+        h2 { margin-top: 0; font-size: 1.15rem; }
+        .badge { display: inline-block; padding: 0.2rem 0.55rem; border-radius: 4px; font-size: 0.85rem; background: #e5e7eb; font-weight: 600; }
+        .row { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; align-items: center; }
+        input { padding: 0.5rem; border: 1px solid #9ca3af; border-radius: 4px; font-size: 0.95rem; }
+        button { padding: 0.5rem 0.9rem; border: none; border-radius: 4px; background: #2563eb; color: #fff; cursor: pointer; font-size: 0.9rem; }
+        button.secondary { background: #4b5563; }
+        button.danger { background: #dc2626; }
+        button:hover { opacity: 0.92; }
+        pre { background: #111827; color: #f9fafb; padding: 0.9rem; border-radius: 6px; overflow-x: auto; font-size: 0.88rem; }
+        .hint { font-size: 0.88rem; color: #4b5563; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>PurchaseTracking</h1>
+    <p>Roles in system: <span class="badge">BUYER</span> (create &amp; read) &nbsp;|&nbsp; <span class="badge">APPROVER</span> (create, read &amp; approve)</p>
+    <p class="hint">Dev-only accounts: <code>buyer</code> / <code>buyer-dev</code> &nbsp;|&nbsp; <code>approver</code> / <code>approver-dev</code></p>
+</div>
+
+<div class="card">
+    <h2>1. Sign In</h2>
+    <form id="loginForm" class="row">
+        <input id="username" type="text" placeholder="Username" required />
+        <input id="password" type="password" placeholder="Password" required />
+        <button type="submit">Log in</button>
+        <button type="button" id="logoutBtn" class="secondary">Logout</button>
+    </form>
+    <div id="sessionInfo" class="hint">Not signed in (no token in memory).</div>
+</div>
+
+<div class="card">
+    <h2>2. Purchase Request Actions</h2>
+    <div class="row">
+        <input id="bizKey" type="text" placeholder="Business Key (e.g. PR-2026-01)" />
+        <input id="title" type="text" placeholder="Title (e.g. Laptops)" />
+        <button type="button" id="createBtn">POST Create Request</button>
+    </div>
+    <div class="row">
+        <input id="requestId" type="text" placeholder="Request UUID" style="width: 310px;" />
+        <button type="button" id="getBtn" class="secondary">GET Read</button>
+        <button type="button" id="approveBtn" class="danger">POST Approve (APPROVER only)</button>
+    </div>
+</div>
+
+<div class="card">
+    <h2>3. Last API Response</h2>
+    <div id="httpStatus" class="hint" style="margin-bottom: 0.5rem;">Waiting for request...</div>
+    <pre id="output">{}</pre>
+</div>
+
+<script>
+    // Token is kept strictly in memory (never in localStorage, URL, or DOM text)
+    let accessToken = null;
+
+    function nextCorrelationId() {
+      return 'ui-' + crypto.randomUUID().slice(0, 8);
+    }
+
+    function renderResult(status, data, cid) {
+      document.getElementById('httpStatus').textContent = `HTTP Status: ${status} | Sent X-Correlation-Id: ${cid}`;
+      if (data && typeof data === 'object' && data.code && data.message) {
+        document.getElementById('output').textContent = JSON.stringify({
+          code: data.code,
+          message: data.message,
+          correlationId: data.correlationId || cid
+        }, null, 2);
+      } else {
+        document.getElementById('output').textContent = JSON.stringify(data, null, 2);
+      }
+    }
+
+    async function apiCall(method, url, body = null) {
+      const cid = nextCorrelationId();
+      const headers = { 'X-Correlation-Id': cid };
+      if (body !== null) headers['Content-Type'] = 'application/json';
+      if (accessToken) headers['Authorization'] = 'Bearer ' + accessToken;
+
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: body !== null ? JSON.stringify(body) : undefined
+      });
+
+      let data = {};
+      const text = await res.text();
+      if (text) {
+        try { data = JSON.parse(text); } catch { data = { raw: text }; }
+      }
+      renderResult(res.status, data, cid);
+      return { status: res.status, data };
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const username = document.getElementById('username').value.trim();
+      const password = document.getElementById('password').value;
+      const { status, data } = await apiCall('POST', '/api/v1/auth/login', { username, password });
+
+      if (status === 200 && data.accessToken) {
+        accessToken = data.accessToken;
+        const me = await apiCall('GET', '/api/me');
+        if (me.status === 200) {
+          document.getElementById('sessionInfo').textContent =
+            `Signed in as: ${me.data.username} | Authorities: ${(me.data.authorities || []).join(', ')} | Token lifetime: 15 minutes (900s)`;
+        }
+      } else {
+        accessToken = null;
+        document.getElementById('sessionInfo').textContent = 'Not signed in (no token in memory).';
+      }
+    });
+
+    document.getElementById('logoutBtn').addEventListener('click', () => {
+      accessToken = null;
+      document.getElementById('sessionInfo').textContent = 'Logged out (token dropped from memory).';
+      document.getElementById('httpStatus').textContent = 'Token cleared. Next protected call will return 401.';
+      document.getElementById('output').textContent = '{}';
+    });
+
+    document.getElementById('createBtn').addEventListener('click', async () => {
+      const businessKey = document.getElementById('bizKey').value.trim() || ('PR-' + Date.now());
+      const title = document.getElementById('title').value.trim() || 'Office equipment';
+      const { status, data } = await apiCall('POST', '/api/v1/purchase-requests', { businessKey, title });
+      if (status === 201 && data.id) {
+        document.getElementById('requestId').value = data.id;
+      }
+    });
+
+    document.getElementById('getBtn').addEventListener('click', async () => {
+      const id = document.getElementById('requestId').value.trim();
+      if (!id) return;
+      await apiCall('GET', `/api/v1/purchase-requests/${encodeURIComponent(id)}`);
+    });
+
+    document.getElementById('approveBtn').addEventListener('click', async () => {
+      const id = document.getElementById('requestId').value.trim();
+      if (!id) return;
+      await apiCall('POST', `/api/v1/purchase-requests/${encodeURIComponent(id)}/approve`);
+    });
+</script>
+</body>
+</html>
