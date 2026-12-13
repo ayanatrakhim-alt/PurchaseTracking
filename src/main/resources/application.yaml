@@ -1,0 +1,32 @@
+spring:
+  profiles:
+    default: dev
+  application:
+    name: purchase-tracking
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+server:
+  port: ${PORT:8080}
+
+logging:
+  pattern:
+    level: "%5p correlationId=%X{correlationId:-}"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+app:
+  jwt:
+    issuer: purchase-tracking
+    ttl: 15m
